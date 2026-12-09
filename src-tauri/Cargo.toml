@@ -23,6 +23,7 @@ serde = { version = "1", features = ["derive"] }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 ammonia = "4"
 ignore = "0.4"
+notify-debouncer-mini = "0.8.0"
 
 [profile.release]
 lto = true

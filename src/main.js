@@ -7,7 +7,7 @@ const $ = (s) => document.querySelector(s);
 const el = {
   app: $("#app"), tree: $("#tree"), doc: $("#doc"), scroller: $("#scroller"), crumbs: $("#crumbs"),
   filter: $("#filter"), folderBtn: $("#folder-btn"), folderName: $("#folder-name"),
-  stats: $("#stats"), themeBtn: $("#theme-btn"), resizer: $("#resizer"), topbar: $(".topbar"),
+  stats: $("#stats"), themeBtn: $("#theme-btn"), yamlBtn: $("#yaml-btn"), resizer: $("#resizer"), topbar: $(".topbar"),
 };
 
 const state = {
@@ -29,6 +29,8 @@ const store = {
 // ---------------------------------------------------------------- paths
 
 const MD_RE = /\.(md|markdown|mdown|mkdn?)$/i;
+const YAML_RE = /\.ya?ml$/i;
+const isViewable = (p) => MD_RE.test(p) || (state.yaml && YAML_RE.test(p));
 const dirname = (p) => p.slice(0, p.lastIndexOf("/")) || "/";
 function normalize(p) {
   const out = [];
@@ -53,10 +55,14 @@ const ICON = {
   chev: '<svg class="chev" viewBox="0 0 16 16" width="14" height="14"><path d="m6 4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   dir: '<svg class="ico" viewBox="0 0 16 16" width="14" height="14"><path d="M1.75 3.5c0-.55.45-1 1-1h3.1l1.4 1.5h6c.55 0 1 .45 1 1v7.25c0 .55-.45 1-1 1H2.75c-.55 0-1-.45-1-1z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>',
   file: '<svg class="ico" viewBox="0 0 16 16" width="14" height="14"><path d="M4 1.75h5l3.25 3.25v8.25c0 .55-.45 1-1 1H4c-.55 0-1-.45-1-1V2.75c0-.55.45-1 1-1z M9 1.75V5h3.25" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M5.5 8.5h5M5.5 11h3.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
+  // Same page, but with indented "key: value" lines.
+  yaml: '<svg class="ico yaml" viewBox="0 0 16 16" width="14" height="14"><path d="M4 1.75h5l3.25 3.25v8.25c0 .55-.45 1-1 1H4c-.55 0-1-.45-1-1V2.75c0-.55.45-1 1-1z M9 1.75V5h3.25" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M5.5 7.5h3M7 9.75h3.5M7 12h2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
   system: '<svg viewBox="0 0 16 16" width="15" height="15"><circle cx="8" cy="8" r="5.75" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 2.25a5.75 5.75 0 0 1 0 11.5z" fill="currentColor"/></svg>',
   light: '<svg viewBox="0 0 16 16" width="15" height="15"><circle cx="8" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.06 1.06M11.54 11.54l1.06 1.06M3.4 12.6l1.06-1.06M11.54 4.46l1.06-1.06" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
   dark: '<svg viewBox="0 0 16 16" width="15" height="15"><path d="M13.5 9.6A5.75 5.75 0 1 1 6.4 2.5a4.6 4.6 0 0 0 7.1 7.1z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>',
 };
+
+const fileIcon = (name) => (YAML_RE.test(name) ? ICON.yaml : ICON.file);
 
 // ---------------------------------------------------------------- theme
 
@@ -70,6 +76,23 @@ function applyTheme(t) {
 el.themeBtn.onclick = () => applyTheme(THEMES[(THEMES.indexOf(document.documentElement.dataset.theme) + 1) % 3]);
 applyTheme(store.get("theme") ?? "system");
 
+// ---------------------------------------------------------------- YAML toggle
+
+// Off by default. Toggling rescans the open folder; other windows follow via the storage event.
+state.yaml = store.get("yaml") === "on";
+function applyYaml(on, { save = true } = {}) {
+  state.yaml = on;
+  el.yamlBtn.classList.toggle("on", on);
+  el.yamlBtn.setAttribute("aria-pressed", String(on));
+  el.yamlBtn.title = on ? "Showing YAML files (click to hide)" : "Show YAML files";
+  if (save) store.set("yaml", on ? "on" : "off");
+}
+el.yamlBtn.onclick = () => { applyYaml(!state.yaml); rescan(); };
+window.addEventListener("storage", (e) => {
+  if (e.key === "yaml" && (e.newValue === "on") !== state.yaml) { applyYaml(e.newValue === "on", { save: false }); rescan(); }
+});
+applyYaml(state.yaml, { save: false });
+
 // ---------------------------------------------------------------- folder
 
 async function pickFolder() {
@@ -80,17 +103,21 @@ async function pickFolder() {
 async function openFolder(path, { restore = false, file = null } = {}) {
   let scan;
   try {
-    scan = await invoke("scan_folder", { path });
+    scan = await invoke("scan_folder", { path, yaml: state.yaml });
   } catch (e) {
     showError(e);
     return;
   }
+  // A rescan of the same folder keeps the tree's open folders.
+  const keepExpanded = state.scan?.root === scan.root ? [...state.expanded] : [];
   state.scan = scan;
   state.nodes.clear();
   state.files = [];
   state.expanded.clear();
   state.history = []; state.hIndex = -1;
   index(scan.tree);
+  for (const p of keepExpanded) if (state.nodes.has(p)) state.expanded.add(p);
+  renderTree(); // the new scan may add or remove files even if the open document stays the same
   store.set("folder", scan.root);
   invoke("set_folder", { folder: scan.root }).catch(() => {});
 
@@ -106,9 +133,10 @@ async function openFolder(path, { restore = false, file = null } = {}) {
   } else {
     state.current = null;
     renderTree();
+    const kind = state.yaml ? "Markdown or YAML" : "Markdown";
     showWelcome(scan.count
-      ? `<h1>${esc(scan.name)}</h1><p>${scan.count} markdown files. Pick one in the sidebar.</p>`
-      : `<h1>${esc(scan.name)}</h1><p>No markdown files in this folder.</p><button class="primary" data-action="open">Open another folder</button>`);
+      ? `<h1>${esc(scan.name)}</h1><p>${scan.count} ${kind} files. Pick one in the sidebar.</p>`
+      : `<h1>${esc(scan.name)}</h1><p>No ${kind} files in this folder.</p><button class="primary" data-action="open">Open another folder</button>`);
     setCrumbs(null);
   }
 }
@@ -141,7 +169,7 @@ function buildList(nodes, depth) {
     row.className = "row" + (n.dir ? " dir" : "") + (open ? " open" : "") + (n.path === state.current ? " active" : "");
     row.dataset.path = n.path;
     row.style.paddingLeft = 6 + depth * 14 + "px";
-    row.innerHTML = (n.dir ? ICON.chev + ICON.dir : '<span class="chev"></span>' + ICON.file) + `<span class="name">${esc(n.name)}</span>`;
+    row.innerHTML = (n.dir ? ICON.chev + ICON.dir : '<span class="chev"></span>' + fileIcon(n.name)) + `<span class="name">${esc(n.name)}</span>`;
     li.append(row);
     if (open) li.append(buildList(n.children ?? [], depth + 1));
     ul.append(li);
@@ -192,7 +220,7 @@ function renderFiltered() {
   for (const [, f] of hits.slice(0, 300)) {
     const li = document.createElement("li");
     const d = f.rel.includes("/") ? f.rel.slice(0, f.rel.lastIndexOf("/")) : "";
-    li.innerHTML = `<div class="row${f.path === state.current ? " active" : ""}" data-path="${esc(f.path)}" style="padding-left:6px">${ICON.file}<span class="name">${esc(f.name)}</span><span class="sub">${esc(d)}</span></div>`;
+    li.innerHTML = `<div class="row${f.path === state.current ? " active" : ""}" data-path="${esc(f.path)}" style="padding-left:6px">${fileIcon(f.name)}<span class="name">${esc(f.name)}</span><span class="sub">${esc(d)}</span></div>`;
     ul.append(li);
   }
   el.tree.replaceChildren(hits.length ? ul : Object.assign(document.createElement("div"), { className: "empty", textContent: "No matches" }));
@@ -282,16 +310,25 @@ el.filter.addEventListener("keydown", (e) => {
 
 // ---------------------------------------------------------------- document
 
-async function openFile(path, { push = true, keepScroll = false, hash = null } = {}) {
+// `refresh`: re-render the open document in place. Keeps the scroll position, does nothing if the
+// output is unchanged (so text selections survive), and keeps the last good render on errors,
+// e.g. while an editor is halfway through saving or the file was deleted.
+async function openFile(path, { push = true, keepScroll = false, hash = null, refresh = false } = {}) {
   const seq = ++state.renderSeq;
   let html;
   try {
     html = await invoke("render_file", { path });
   } catch (e) {
-    if (seq === state.renderSeq) showError(e);
+    if (seq === state.renderSeq && !refresh) showError(e);
     return;
   }
   if (seq !== state.renderSeq) return; // a newer request won
+  if (refresh) {
+    if (path !== state.current || html === state.html) return;
+    keepScroll = true;
+    push = false;
+  }
+  state.html = html;
 
   const tpl = document.createElement("template");
   tpl.innerHTML = html; // inert: images don't load until we fix their src
@@ -299,10 +336,12 @@ async function openFile(path, { push = true, keepScroll = false, hash = null } =
 
   const top = el.scroller.scrollTop;
   el.doc.replaceChildren(tpl.content);
+  el.doc.classList.toggle("source-view", YAML_RE.test(path));
   highlight();
 
   const changed = state.current !== path;
   state.current = path;
+  if (changed) invoke("watch_file", { path }).catch(() => {}); // see the "file-changed" listener
   if (state.scan) store.set("file:" + state.scan.root, path);
   if (push && changed) {
     state.history.splice(state.hIndex + 1);
@@ -312,6 +351,8 @@ async function openFile(path, { push = true, keepScroll = false, hash = null } =
 
   if (hash) scrollToId(hash);
   else el.scroller.scrollTop = keepScroll ? top : 0;
+
+  if (!find.bar.hidden) findRun({ keep: !changed });
 
   setCrumbs(path);
   if (!el.filter.value.trim()) revealInTree(path);
@@ -338,6 +379,9 @@ function postProcess(root, file) {
   }
 }
 
+// Unlabelled blocks only when short (auto-detection is slow); nothing huge, e.g. a multi-MB YAML dump.
+const canHighlight = (b) => b.textContent.length < 300000 && (b.className.includes("language-") || b.textContent.length < 20000);
+
 function highlight() {
   if (!window.hljs) return;
   const blocks = el.doc.querySelectorAll("pre code");
@@ -348,12 +392,14 @@ function highlight() {
     if (seq !== state.renderSeq) return;
     while (i < blocks.length && (deadline?.timeRemaining?.() ?? 1) > 2) {
       const b = blocks[i++];
-      if (b.className.includes("language-") || b.textContent.length < 20000) hljs.highlightElement(b);
+      if (canHighlight(b)) hljs.highlightElement(b);
     }
-    if (i < blocks.length) requestIdleCallback(step);
+    if (i < blocks.length) requestIdleCallback(step); else done();
   };
-  for (; i < Math.min(blocks.length, 12); i++) hljs.highlightElement(blocks[i]); // first screens synchronously
-  if (i < blocks.length) requestIdleCallback(step);
+  // Highlighting replaces the code's text nodes, so search results must be recomputed.
+  const done = () => { if (blocks.length && !find.bar.hidden) findRun({ keep: true }); };
+  for (; i < Math.min(blocks.length, 12); i++) if (canHighlight(blocks[i])) hljs.highlightElement(blocks[i]); // first screens synchronously
+  if (i < blocks.length) requestIdleCallback(step); else done();
 }
 window.hljs?.configure({ ignoreUnescapedHTML: true });
 
@@ -377,7 +423,7 @@ el.doc.addEventListener("click", (e) => {
       const readme = (node.children ?? []).find((c) => !c.dir && /^readme\./i.test(c.name));
       if (readme) openFile(readme.path);
       else { state.expanded.add(target); el.filter.value = ""; renderTree(); }
-    } else if (MD_RE.test(target)) {
+    } else if (isViewable(target)) {
       openFile(target, { hash });
     }
     return;
@@ -393,10 +439,12 @@ function setCrumbs(path) {
 }
 
 function showWelcome(inner) {
+  state.html = null;
   el.doc.innerHTML = `<div class="welcome">${inner}</div>`;
   el.scroller.scrollTop = 0;
 }
 function showError(e) {
+  state.html = null;
   el.doc.innerHTML = `<p class="error">${esc(String(e))}</p>`;
 }
 function esc(s) {
@@ -420,9 +468,106 @@ function findFile() {
 
 function rescan() {
   if (!state.scan) return;
-  const top = el.scroller.scrollTop;
-  openFolder(state.scan.root, { restore: true }).then(() => (el.scroller.scrollTop = top));
+  const top = el.scroller.scrollTop, before = state.current;
+  // Keep the scroll position only if we're still on the same document (YAML off can move us to the README).
+  openFolder(state.scan.root, { restore: true }).then(() => { if (state.current === before) el.scroller.scrollTop = top; });
 }
+
+// ---------------------------------------------------------------- find in document
+
+// Case-insensitive plain-text search. Matches are painted with the CSS Custom Highlight API,
+// so the document's DOM is never touched. Matches may span elements ("foo **bar**").
+const find = {
+  bar: $("#findbar"), input: $("#find-input"), count: $("#find-count"),
+  ranges: [], index: -1,
+};
+const hasHighlightApi = !!(window.CSS?.highlights && window.Highlight);
+
+function findOpen() {
+  find.bar.hidden = false;
+  find.input.focus();
+  find.input.select();
+  findRun({ keep: true });
+}
+
+function findClose() {
+  find.bar.hidden = true;
+  find.ranges = []; find.index = -1;
+  if (hasHighlightApi) { CSS.highlights.delete("find"); CSS.highlights.delete("find-current"); }
+}
+
+// Recompute matches. `keep`: stay near the current match (used when the document re-renders).
+function findRun({ keep = false } = {}) {
+  const q = find.input.value.toLowerCase();
+  const prev = find.index;
+  find.ranges = [];
+  if (q) {
+    const nodes = [], starts = [];
+    let text = "";
+    const walker = document.createTreeWalker(el.doc, NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) => /^(SCRIPT|STYLE)$/.test(n.parentNode.nodeName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+    });
+    for (let n; (n = walker.nextNode());) { nodes.push(n); starts.push(text.length); text += n.data; }
+    const hay = text.toLowerCase();
+    // Map an offset in `text` to (node, offset). `end` prefers the end of the previous node.
+    let ni = 0;
+    const at = (pos, end) => {
+      while (ni < nodes.length - 1 && (end ? starts[ni + 1] < pos : starts[ni + 1] <= pos)) ni++;
+      return [nodes[ni], pos - starts[ni]];
+    };
+    if (hay.length === text.length) { // toLowerCase can change length for a few exotic characters
+      for (let i = hay.indexOf(q); i !== -1; i = hay.indexOf(q, i + q.length)) {
+        const r = document.createRange();
+        r.setStart(...at(i, false));
+        r.setEnd(...at(i + q.length, true));
+        find.ranges.push(r);
+      }
+    }
+  }
+  find.index = !find.ranges.length ? -1 : keep && prev >= 0 ? Math.min(prev, find.ranges.length - 1) : findFirstVisible();
+  findPaint(!keep);
+}
+
+// The first match at or below the top of the viewport, so typing doesn't jump backwards.
+function findFirstVisible() {
+  const top = el.scroller.getBoundingClientRect().top;
+  const i = find.ranges.findIndex((r) => r.getBoundingClientRect().bottom >= top);
+  return i === -1 ? 0 : i;
+}
+
+function findStep(delta) {
+  if (find.bar.hidden) return findOpen();
+  if (find.ranges.some((r) => !r.startContainer.isConnected)) findRun({ keep: true });
+  if (!find.ranges.length) return;
+  find.index = (find.index + delta + find.ranges.length) % find.ranges.length;
+  findPaint(true);
+}
+
+function findPaint(scroll) {
+  const n = find.ranges.length;
+  find.count.textContent = find.input.value ? (n ? `${find.index + 1}/${n}` : "0/0") : "";
+  find.count.classList.toggle("none", !!find.input.value && !n);
+  const cur = find.ranges[find.index];
+  if (hasHighlightApi) {
+    CSS.highlights.set("find", new Highlight(...find.ranges.filter((r) => r !== cur)));
+    if (cur) CSS.highlights.set("find-current", new Highlight(cur)); else CSS.highlights.delete("find-current");
+  }
+  if (!cur || !scroll) return;
+  // Reveal matches inside collapsed <details>.
+  for (let d = cur.startContainer.parentElement?.closest("details:not([open])"); d; d = d.parentElement?.closest("details:not([open])")) d.open = true;
+  if (!hasHighlightApi) { const s = getSelection(); s.removeAllRanges(); s.addRange(cur); }
+  const box = el.scroller.getBoundingClientRect(), r = cur.getBoundingClientRect();
+  if (r.top < box.top + 8 || r.bottom > box.bottom - 8) el.scroller.scrollTop += r.top - box.top - box.height / 3;
+}
+
+find.input.addEventListener("input", () => findRun());
+find.input.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); findStep(e.shiftKey ? -1 : 1); }
+  else if (e.key === "Escape") { e.preventDefault(); findClose(); }
+});
+$("#find-next").addEventListener("click", () => findStep(1));
+$("#find-prev").addEventListener("click", () => findStep(-1));
+$("#find-close").addEventListener("click", findClose);
 
 // ⌘O, ⌘P and ⌘R are menu bar accelerators (see build_menu in lib.rs) and arrive as "menu" events.
 const MENU = { "open-folder": pickFolder, "find-file": findFile, rescan };
@@ -433,14 +578,21 @@ window.addEventListener("keydown", (e) => {
   if (!mod) return;
   const k = e.key.toLowerCase();
   if (k === "k") { e.preventDefault(); findFile(); }
+  else if (k === "f") { e.preventDefault(); findOpen(); }
+  else if (k === "g") { e.preventDefault(); findStep(e.shiftKey ? -1 : 1); }
   else if (k === "[") { e.preventDefault(); go(-1); }
   else if (k === "]") { e.preventDefault(); go(1); }
   else if (k === "\\") { e.preventDefault(); el.app.classList.toggle("no-sidebar"); }
 });
 
-// Re-render the current file when the window regains focus (picks up external edits).
+// The backend watches the open document and tells us when it changes on disk.
+window.__TAURI__.webviewWindow.getCurrentWebviewWindow().listen("file-changed", (e) => {
+  if (e.payload === state.current) openFile(state.current, { refresh: true });
+});
+
+// Fallback for file systems that don't report changes (some network drives): check again on focus.
 window.addEventListener("focus", () => {
-  if (state.current) openFile(state.current, { push: false, keepScroll: true });
+  if (state.current) openFile(state.current, { refresh: true });
 });
 
 el.scroller.addEventListener("scroll", () => el.topbar.classList.toggle("scrolled", el.scroller.scrollTop > 4), { passive: true });
@@ -487,5 +639,5 @@ window.__TAURI__.webviewWindow.getCurrentWebviewWindow().listen("open-file", (e)
     <h1>Pleph</h1>
     <p>A quiet place to read your Markdown.</p>
     <button class="primary" data-action="open">Open Folder</button>
-    <p class="hint"><kbd>⌘O</kbd> open · <kbd>⌘P</kbd> find file · <kbd>⌘[</kbd> <kbd>⌘]</kbd> back/forward · <kbd>⌘\\</kbd> sidebar</p>`);
+    <p class="hint"><kbd>⌘O</kbd> open · <kbd>⌘P</kbd> find file · <kbd>⌘F</kbd> find in page · <kbd>⌘[</kbd> <kbd>⌘]</kbd> back/forward · <kbd>⌘\\</kbd> sidebar</p>`);
 })();

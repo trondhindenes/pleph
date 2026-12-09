@@ -26,7 +26,10 @@
       <nav class="tree" id="tree" tabindex="-1"></nav>
       <div class="side-foot">
         <span id="stats"></span>
-        <button class="icon-btn" id="theme-btn" title="Theme"></button>
+        <div class="foot-btns">
+          <button class="pill-btn" id="yaml-btn" aria-pressed="false">YAML</button>
+          <button class="icon-btn" id="theme-btn" title="Theme"></button>
+        </div>
       </div>
       <div class="resizer" id="resizer"></div>
     </aside>
@@ -34,6 +37,13 @@
     <main class="main">
       <header class="topbar" data-tauri-drag-region>
         <div class="crumbs" id="crumbs"></div>
+        <div class="findbar" id="findbar" hidden>
+          <input id="find-input" type="text" placeholder="Find in document" spellcheck="false" autocomplete="off" />
+          <span class="find-count" id="find-count"></span>
+          <button class="icon-btn" id="find-prev" title="Previous match (⇧⌘G)"><svg viewBox="0 0 16 16" width="13" height="13"><path d="m4 10 4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <button class="icon-btn" id="find-next" title="Next match (⌘G)"><svg viewBox="0 0 16 16" width="13" height="13"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <button class="icon-btn" id="find-close" title="Close (Esc)"><svg viewBox="0 0 16 16" width="12" height="12"><path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+        </div>
       </header>
       <div class="scroller" id="scroller">
         <article class="doc" id="doc"></article>

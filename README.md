@@ -26,9 +26,11 @@ starts instantly, and renders documents in Rust.
 - **Links work.** Relative links between documents open in Pleph, `#anchors` scroll, links to a
   folder open its README, local images load, and web links open in your browser.
 - **Light and dark themes**, or follow the system.
+- **Optional YAML.** The **YAML** button at the bottom of the sidebar adds `.yml` and `.yaml` files
+  to the tree as syntax-highlighted source. Off by default; switching it takes effect right away.
 - **Quick open.** <kbd>⌘P</kbd> filters all files by name or path.
-- **Stays current.** The open document re-renders when you switch back to Pleph, so edits made in
-  another editor show up.
+- **Live reload.** The open document re-renders as soon as it changes on disk, keeping your scroll
+  position. Works with editors that save by replacing the file, like VS Code and vim.
 - **Right-click menus.** Edit a file in VS Code, reveal it in Finder, open a subfolder as the new
   root, or right-click the folder name to switch folders.
 - **`pleph` command** to open a folder or file from the terminal, like `code`.
@@ -75,12 +77,14 @@ focus, anything else opens in a new window. Pleph remembers the last folder and 
 |:-----|:-------|
 | <kbd>⌘O</kbd> | Open folder |
 | <kbd>⌘P</kbd> or <kbd>⌘K</kbd> | Filter files (<kbd>↑</kbd> <kbd>↓</kbd> <kbd>Enter</kbd> to pick, <kbd>Esc</kbd> to clear) |
+| <kbd>⌘F</kbd> | Find in document (<kbd>Enter</kbd> / <kbd>⇧Enter</kbd> for next / previous, <kbd>Esc</kbd> to close) |
+| <kbd>⌘G</kbd> / <kbd>⇧⌘G</kbd> | Next / previous match |
 | <kbd>⌘[</kbd> / <kbd>⌘]</kbd> | Back / forward |
 | <kbd>⌘\\</kbd> | Show or hide the sidebar |
 | <kbd>⌘R</kbd> | Rescan the folder |
 
-Drag the sidebar edge to resize it. The button at the bottom of the sidebar switches between
-system, light and dark themes.
+Drag the sidebar edge to resize it. At the bottom of the sidebar, **YAML** shows or hides YAML
+files, and the theme button switches between system, light and dark.
 
 ## How it works
 

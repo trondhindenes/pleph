@@ -9,18 +9,31 @@ use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 const MD_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkd", "mkdn"];
+const YAML_EXTENSIONS: &[&str] = &["yml", "yaml"];
 
-fn is_markdown(p: &Path) -> bool {
+fn has_extension(p: &Path, exts: &[&str]) -> bool {
     p.extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| MD_EXTENSIONS.iter().any(|m| e.eq_ignore_ascii_case(m)))
+        .is_some_and(|e| exts.iter().any(|m| e.eq_ignore_ascii_case(m)))
 }
 
+fn is_markdown(p: &Path) -> bool {
+    has_extension(p, MD_EXTENSIONS)
+}
+
+fn is_yaml(p: &Path) -> bool {
+    has_extension(p, YAML_EXTENSIONS)
+}
+
+/// Files Pleph lists: always Markdown, YAML only when the user has turned it on.
+fn is_listed(p: &Path, yaml: bool) -> bool {
+    is_markdown(p) || (yaml && is_yaml(p))
+}
+
+/// A Markdown README; a README.yml never becomes the default document.
 fn is_readme(name: &str) -> bool {
-    Path::new(name)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .is_some_and(|s| s.eq_ignore_ascii_case("readme"))
+    let p = Path::new(name);
+    is_markdown(p) && p.file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case("readme"))
 }
 
 // ---------------------------------------------------------------- scanning
@@ -51,7 +64,7 @@ struct DirBuild {
 }
 
 /// Parallel walk that respects .gitignore/.ignore, skips hidden entries and node_modules.
-fn find_markdown(root: &Path) -> Vec<PathBuf> {
+fn find_files(root: &Path, yaml: bool) -> Vec<PathBuf> {
     let found = Mutex::new(Vec::new());
     ignore::WalkBuilder::new(root)
         .hidden(true)
@@ -62,7 +75,7 @@ fn find_markdown(root: &Path) -> Vec<PathBuf> {
             let found = &found;
             Box::new(move |entry| {
                 if let Ok(e) = entry {
-                    if e.file_type().is_some_and(|t| t.is_file()) && is_markdown(e.path()) {
+                    if e.file_type().is_some_and(|t| t.is_file()) && is_listed(e.path(), yaml) {
                         found.lock().unwrap().push(e.into_path());
                     }
                 }
@@ -110,14 +123,14 @@ fn to_nodes(b: DirBuild, base: &Path) -> Vec<Node> {
 }
 
 #[tauri::command]
-async fn scan_folder(path: String) -> Result<Scan, String> {
+async fn scan_folder(path: String, yaml: Option<bool>) -> Result<Scan, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let t = Instant::now();
         let root = std::fs::canonicalize(&path).map_err(|e| format!("{path}: {e}"))?;
         if !root.is_dir() {
             return Err(format!("{} is not a folder", root.display()));
         }
-        let files = find_markdown(&root);
+        let files = find_files(&root, yaml.unwrap_or(false));
         let built = build_tree(&root, &files);
 
         // Prefer README.md, then any other readme.* markdown file in the root.
@@ -185,18 +198,76 @@ fn render(src: &str) -> String {
     sanitizer().clean(&out).to_string()
 }
 
+/// A non-Markdown file shown as one highlighted code block. Escaped, so it needs no sanitizing.
+fn render_source(src: &str, lang: &str) -> String {
+    let mut out = String::with_capacity(src.len() + src.len() / 8 + 64);
+    out.push_str(&format!("<pre class=\"source\"><code class=\"language-{lang}\">"));
+    for c in src.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(c),
+        }
+    }
+    out.push_str("</code></pre>");
+    out
+}
+
 #[tauri::command]
 async fn render_file(path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let p = Path::new(&path);
-        if !is_markdown(p) {
-            return Err(format!("Not a markdown file: {path}"));
+        if !is_listed(p, true) {
+            return Err(format!("Not a Markdown or YAML file: {path}"));
         }
         let bytes = std::fs::read(p).map_err(|e| format!("{path}: {e}"))?;
-        Ok(render(&String::from_utf8_lossy(&bytes)))
+        let text = String::from_utf8_lossy(&bytes);
+        Ok(if is_yaml(p) { render_source(&text, "yaml") } else { render(&text) })
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+// ---------------------------------------------------------------- watching the open file
+
+type FileWatcher = notify_debouncer_mini::Debouncer<notify_debouncer_mini::notify::RecommendedWatcher>;
+
+/// One watcher per window, for the document it shows. Replacing or dropping it stops the old one.
+#[derive(Default)]
+struct Watches(Mutex<HashMap<String, FileWatcher>>);
+
+/// Calls `on_change` (debounced) whenever `file` is written, replaced or removed.
+/// Watches the parent folder, because editors usually save by renaming a temp file over the original,
+/// which a watch on the file itself would not survive.
+fn watch_path(file: &Path, on_change: impl Fn() + Send + 'static) -> Result<FileWatcher, String> {
+    use notify_debouncer_mini::{new_debouncer, notify::RecursiveMode, DebounceEventResult, DebouncedEventBatch};
+    let dir = file.parent().ok_or("file has no parent folder")?.to_path_buf();
+    let name = file.file_name().ok_or("not a file")?.to_os_string();
+    let mut debouncer = new_debouncer(std::time::Duration::from_millis(120), move |res: DebounceEventResult| {
+        let ours = match res {
+            Ok(DebouncedEventBatch::Events(events)) => events.iter().any(|e| e.path.file_name() == Some(name.as_os_str())),
+            Ok(DebouncedEventBatch::Rescan) => true, // the OS dropped events; the file may have changed
+            _ => false,
+        };
+        if ours {
+            on_change();
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    debouncer.watcher().watch(&dir, RecursiveMode::NonRecursive).map_err(|e| e.to_string())?;
+    Ok(debouncer)
+}
+
+#[tauri::command]
+fn watch_file(window: tauri::WebviewWindow, path: String, watches: State<'_, Watches>) -> Result<(), String> {
+    let label = window.label().to_string();
+    let payload = path.clone();
+    let watcher = watch_path(Path::new(&path), move || {
+        let _ = window.emit_to(window.label(), "file-changed", &payload);
+    })?;
+    watches.0.lock().unwrap().insert(label, watcher);
+    Ok(())
 }
 
 /// Opens the file in VS Code. On macOS we go via the bundle id, because GUI apps
@@ -246,7 +317,7 @@ fn parse_target(args: &[String], cwd: &Path) -> Option<Target> {
     args.iter().skip(1).filter(|a| !a.starts_with('-')).find_map(|a| {
         let p = std::fs::canonicalize(cwd.join(a)).ok()?;
         let dir = p.is_dir();
-        (dir || is_markdown(&p)).then(|| Target { path: p.to_string_lossy().into_owned(), dir })
+        (dir || is_listed(&p, true)).then(|| Target { path: p.to_string_lossy().into_owned(), dir })
     })
 }
 
@@ -343,6 +414,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(Windows::default())
+        .manage(Watches::default())
         .setup(|app| {
             app.set_menu(build_menu(app.handle())?)?;
             Ok(())
@@ -355,6 +427,7 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
                 window.state::<Windows>().folders.lock().unwrap().remove(window.label());
+                window.state::<Watches>().0.lock().unwrap().remove(window.label());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -362,6 +435,7 @@ pub fn run() {
             render_file,
             initial_target,
             set_folder,
+            watch_file,
             open_in_vscode
         ])
         .run(tauri::generate_context!())
@@ -380,5 +454,68 @@ mod tests {
         assert!(!html.contains("<script"));
         assert!(!html.contains("title: x"));
         assert!(html.contains("<table>"));
+    }
+
+    #[test]
+    fn yaml_is_escaped_source() {
+        let html = render_source("a: <script>&\n", "yaml");
+        assert_eq!(html, "<pre class=\"source\"><code class=\"language-yaml\">a: &lt;script&gt;&amp;\n</code></pre>");
+    }
+
+    #[test]
+    fn yaml_listed_only_when_enabled_and_never_readme() {
+        assert!(is_listed(Path::new("a.md"), false));
+        assert!(!is_listed(Path::new("a.yml"), false));
+        assert!(is_listed(Path::new("a.YAML"), true));
+        assert!(is_readme("README.md"));
+        assert!(!is_readme("README.yml"));
+    }
+
+    #[test]
+    fn watcher_sees_in_place_and_atomic_saves_but_not_siblings() {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::Arc;
+        let wait = || std::thread::sleep(std::time::Duration::from_millis(700));
+        let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("pleph-watch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("doc.md");
+        std::fs::write(&file, "one").unwrap();
+        wait();
+
+        let hits = Arc::new(AtomicUsize::new(0));
+        let h = hits.clone();
+        let _w = watch_path(&file, move || {
+            h.fetch_add(1, Ordering::SeqCst);
+        })
+        .unwrap();
+        wait();
+        let base = hits.load(Ordering::SeqCst);
+
+        std::fs::write(dir.join("other.md"), "x").unwrap(); // sibling: ignored
+        wait();
+        assert_eq!(hits.load(Ordering::SeqCst), base, "sibling change should not fire");
+
+        std::fs::write(&file, "two").unwrap(); // in-place save
+        wait();
+        let after_write = hits.load(Ordering::SeqCst);
+        assert!(after_write > base, "in-place write should fire");
+
+        std::fs::write(dir.join(".doc.md.tmp"), "three").unwrap(); // editor-style atomic save
+        std::fs::rename(dir.join(".doc.md.tmp"), &file).unwrap();
+        wait();
+        assert!(hits.load(Ordering::SeqCst) > after_write, "atomic rename should fire");
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn scan_respects_yaml_toggle() {
+        let dir = std::env::temp_dir().join(format!("pleph-test-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("conf")).unwrap();
+        std::fs::write(dir.join("README.md"), "# hi").unwrap();
+        std::fs::write(dir.join("conf/app.yml"), "a: 1").unwrap();
+        assert_eq!(find_files(&dir, false).len(), 1);
+        assert_eq!(find_files(&dir, true).len(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
