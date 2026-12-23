@@ -1,6 +1,7 @@
 const { invoke, convertFileSrc } = window.__TAURI__.core;
 const { open: openDialog } = window.__TAURI__.dialog;
 const { openUrl, revealItemInDir } = window.__TAURI__.opener;
+const { writeText } = window.__TAURI__.clipboardManager;
 const appWindow = window.__TAURI__.window.getCurrentWindow();
 
 const $ = (s) => document.querySelector(s);
@@ -249,6 +250,9 @@ const SEPARATOR = { item: "Separator" };
 const vscode = (path, text) => ({ text, action: () => invoke("open_in_vscode", { path }).catch((err) => flash(String(err))) });
 const reveal = (path) => ({ text: IS_MAC ? "Reveal in Finder" : "Show in Folder", action: () => revealItemInDir(path).catch((err) => flash(String(err))) });
 
+// Relative to the open folder. Uses the plugin because WebKit blocks navigator.clipboard outside a user gesture.
+const copyPath = (path) => ({ text: "Copy Path", action: () => writeText(rel(path)).catch((err) => flash(String(err))) });
+
 async function popup(items) {
   const menu = await window.__TAURI__.menu.Menu.new({ items });
   await menu.popup();
@@ -282,7 +286,7 @@ el.tree.addEventListener("contextmenu", (e) => {
       reveal(path),
     ]);
   } else {
-    popup([vscode(path, "Edit in VS Code"), reveal(path)]);
+    popup([vscode(path, "Edit in VS Code"), reveal(path), SEPARATOR, copyPath(path)]);
   }
 });
 
@@ -382,6 +386,12 @@ function postProcess(root, file) {
 // Unlabelled blocks only when short (auto-detection is slow); nothing huge, e.g. a multi-MB YAML dump.
 const canHighlight = (b) => b.textContent.length < 300000 && (b.className.includes("language-") || b.textContent.length < 20000);
 
+// The macOS webview (WebKit) has no requestIdleCallback: use short timer slices there.
+const onIdle = window.requestIdleCallback?.bind(window) ?? ((fn) => setTimeout(() => {
+  const end = performance.now() + 10;
+  fn({ timeRemaining: () => Math.max(0, end - performance.now()) });
+}, 1));
+
 function highlight() {
   if (!window.hljs) return;
   const blocks = el.doc.querySelectorAll("pre code");
@@ -394,12 +404,12 @@ function highlight() {
       const b = blocks[i++];
       if (canHighlight(b)) hljs.highlightElement(b);
     }
-    if (i < blocks.length) requestIdleCallback(step); else done();
+    if (i < blocks.length) onIdle(step); else done();
   };
   // Highlighting replaces the code's text nodes, so search results must be recomputed.
   const done = () => { if (blocks.length && !find.bar.hidden) findRun({ keep: true }); };
   for (; i < Math.min(blocks.length, 12); i++) if (canHighlight(blocks[i])) hljs.highlightElement(blocks[i]); // first screens synchronously
-  if (i < blocks.length) requestIdleCallback(step); else done();
+  if (i < blocks.length) onIdle(step); else done();
 }
 window.hljs?.configure({ ignoreUnescapedHTML: true });
 

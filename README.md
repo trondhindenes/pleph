@@ -31,8 +31,8 @@ starts instantly, and renders documents in Rust.
 - **Quick open.** <kbd>⌘P</kbd> filters all files by name or path.
 - **Live reload.** The open document re-renders as soon as it changes on disk, keeping your scroll
   position. Works with editors that save by replacing the file, like VS Code and vim.
-- **Right-click menus.** Edit a file in VS Code, reveal it in Finder, open a subfolder as the new
-  root, or right-click the folder name to switch folders.
+- **Right-click menus.** Edit a file in VS Code, reveal it in Finder, copy its path relative to
+  the open folder, open a subfolder as the new root, or right-click the folder name to switch folders.
 - **`pleph` command** to open a folder or file from the terminal, like `code`.
 
 ## Install
