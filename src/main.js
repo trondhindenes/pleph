@@ -8,7 +8,7 @@ const $ = (s) => document.querySelector(s);
 const el = {
   app: $("#app"), tree: $("#tree"), doc: $("#doc"), scroller: $("#scroller"), crumbs: $("#crumbs"),
   filter: $("#filter"), folderBtn: $("#folder-btn"), folderName: $("#folder-name"),
-  stats: $("#stats"), themeBtn: $("#theme-btn"), yamlBtn: $("#yaml-btn"), resizer: $("#resizer"), topbar: $(".topbar"),
+  stats: $("#stats"), themeBtn: $("#theme-btn"), widthBtn: $("#width-btn"), yamlBtn: $("#yaml-btn"), resizer: $("#resizer"), topbar: $(".topbar"),
 };
 
 const state = {
@@ -76,6 +76,29 @@ function applyTheme(t) {
 }
 el.themeBtn.onclick = () => applyTheme(THEMES[(THEMES.indexOf(document.documentElement.dataset.theme) + 1) % 3]);
 applyTheme(store.get("theme") ?? "system");
+
+// ---------------------------------------------------------------- document width
+
+const WIDTHS = ["narrow", "wide", "superwide"];
+const WIDTH_ICON = {
+  narrow: '<svg viewBox="0 0 16 16" width="15" height="15"><path d="M5 3v10M11 3v10M7 8h2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
+  wide: '<svg viewBox="0 0 16 16" width="15" height="15"><path d="M3 3v10M13 3v10M5 8h6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
+  superwide: '<svg viewBox="0 0 16 16" width="15" height="15"><path d="M1 3v10M15 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
+};
+function applyWidth(w) {
+  if (!WIDTHS.includes(w)) w = "narrow";
+  // Text reflows, so keep the block at the top of the view where it is.
+  const top = el.scroller.getBoundingClientRect().top;
+  const anchor = el.scroller.scrollTop > 0 && [...el.doc.children].find((c) => c.getBoundingClientRect().bottom > top);
+  const before = anchor && anchor.getBoundingClientRect().top;
+  document.documentElement.dataset.width = w;
+  if (anchor) el.scroller.scrollTop += anchor.getBoundingClientRect().top - before;
+  el.widthBtn.innerHTML = WIDTH_ICON[w];
+  el.widthBtn.title = `Width: ${w} (click to change)`;
+  store.set("width", w);
+}
+el.widthBtn.onclick = () => applyWidth(WIDTHS[(WIDTHS.indexOf(document.documentElement.dataset.width) + 1) % 3]);
+applyWidth(store.get("width"));
 
 // ---------------------------------------------------------------- YAML toggle
 

@@ -28,6 +28,7 @@ starts instantly, and renders documents in Rust.
 - **Light and dark themes**, or follow the system.
 - **Optional YAML.** The **YAML** button at the bottom of the sidebar adds `.yml` and `.yaml` files
   to the tree as syntax-highlighted source. Off by default; switching it takes effect right away.
+- **Three widths.** Narrow, wide or superwide (the full window), for text, tables and code alike.
 - **Quick open.** <kbd>⌘P</kbd> filters all files by name or path.
 - **Live reload.** The open document re-renders as soon as it changes on disk, keeping your scroll
   position. Works with editors that save by replacing the file, like VS Code and vim.
@@ -84,7 +85,8 @@ focus, anything else opens in a new window. Pleph remembers the last folder and 
 | <kbd>⌘R</kbd> | Rescan the folder |
 
 Drag the sidebar edge to resize it. At the bottom of the sidebar, **YAML** shows or hides YAML
-files, and the theme button switches between system, light and dark.
+files, the width button switches between narrow, wide and superwide, and the theme button switches
+between system, light and dark.
 
 ## How it works
 
